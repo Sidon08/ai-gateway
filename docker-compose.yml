@@ -1,0 +1,90 @@
+services:
+  ai-dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    container_name: ai-dashboard
+    restart: unless-stopped
+    depends_on:
+      - litellm
+    environment:
+      PORT: "3000"
+      NODE_ENV: "production"
+      DASHBOARD_USER: "${DASHBOARD_USER}"
+      DASHBOARD_PASSWORD: "${DASHBOARD_PASSWORD}"
+      SESSION_SECRET: "${SESSION_SECRET}"
+      MONTHLY_BUDGET_USD: "${MONTHLY_BUDGET_USD:-10}"
+      LITELLM_URL: "http://litellm:4000"
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY}"
+      OLLAMA_URL: "http://ollama:11434"
+    networks:
+      - proxy-net
+      - ai-internal
+
+  litellm:
+    image: ghcr.io/berriai/litellm:latest
+    container_name: litellm
+    restart: unless-stopped
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+    environment:
+      STORE_MODEL_IN_DB: "True"
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY}"
+      LITELLM_SALT_KEY: "${LITELLM_SALT_KEY}"
+      DATABASE_URL: "postgresql://litellm:${POSTGRES_PASSWORD}@litellm-db:5432/litellm"
+      LITELLM_MIGRATION_DIR: "/tmp/litellm-migrations"
+    networks:
+      - ai-net
+      - ai-internal
+
+  litellm-db:
+    image: postgres:16-alpine
+    container_name: litellm-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "litellm"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+      POSTGRES_DB: "litellm"
+    volumes:
+      - litellm_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ai-internal
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: "2m"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+    volumes:
+      - ollama_data:/root/.ollama
+    deploy:
+      resources:
+        limits:
+          cpus: "2.5"
+          memory: 10G
+        reservations:
+          memory: 512M
+    networks:
+      - ai-internal
+
+volumes:
+  litellm_pg_data:
+  ollama_data:
+
+networks:
+  proxy-net:
+    external: true
+  ai-net:
+    external: true
+  ai-internal:
+    driver: bridge
